@@ -1,0 +1,152 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "User Public Profile",
+      "description": "Non-sensitive citizen or staff display identity.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "createdAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private Info",
+      "description": "Isolated PII and role metadata accessible only to the owner or verified municipal admins.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["citizen", "staff"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "Admin Record",
+      "description": "Trusted allowlist entry authorizing municipal staff triage privileges.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "department": { "type": "string", "maxLength": 80 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "grantedAt"]
+    },
+    "Issue": {
+      "title": "Civic Issue",
+      "description": "Public civic grievance reported by a citizen with map coordinates, optional photo evidence, AI triage metadata, and upvote count.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 5, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Roads & Potholes",
+            "Streetlights & Power",
+            "Sanitation & Waste",
+            "Water & Drainage",
+            "Parks & Trees",
+            "Traffic & Signage",
+            "Other"
+          ]
+        },
+        "severity": { "type": "string", "enum": ["Low", "Medium", "High", "Critical"] },
+        "status": { "type": "string", "enum": ["Reported", "Triaged", "In Progress", "Resolved", "Closed"] },
+        "department": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "aiSummary": { "type": "string", "maxLength": 400 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "address": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "upvoteCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "description",
+        "category",
+        "severity",
+        "status",
+        "department",
+        "latitude",
+        "longitude",
+        "address",
+        "reporterId",
+        "reporterName",
+        "upvoteCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IssueUpvote": {
+      "title": "Issue Upvote",
+      "description": "Per-user deduplicated upvote record enforcing one upvote per verified user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "IssueTimelineEvent": {
+      "title": "Issue Timeline Event",
+      "description": "Immutable status transition or municipal resolution update on an issue.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["Reported", "Triaged", "In Progress", "Resolved", "Closed"] },
+        "note": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorRole": { "type": "string", "enum": ["citizen", "staff"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["status", "note", "actorId", "actorName", "actorRole", "createdAt"]
+    },
+    "SeedMeta": {
+      "title": "Seed Metadata",
+      "description": "Sentinel document ensuring demo civic issues are seeded at most once.",
+      "type": "object",
+      "properties": {
+        "seededBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seededAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seededBy", "seededAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public display profile for signed-in citizens and staff."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated user PII (email, role) accessible only by the owner or verified municipal admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted allowlist of municipal staff accounts."
+    },
+    "/issues/{issueId}": {
+      "schema": { "$ref": "#/entities/Issue" },
+      "description": "Public civic grievances visible on the map and discovery feed."
+    },
+    "/issues/{issueId}/upvotes/{userId}": {
+      "schema": { "$ref": "#/entities/IssueUpvote" },
+      "description": "Deduplicated citizen upvotes linked atomically with issue upvoteCount."
+    },
+    "/issues/{issueId}/timeline/{eventId}": {
+      "schema": { "$ref": "#/entities/IssueTimelineEvent" },
+      "description": "Real-time status timeline and official municipal resolution logs."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/SeedMeta" },
+      "description": "Idempotency sentinel for optional demo dataset seeding."
+    }
+  }
+}

@@ -1,0 +1,289 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connectivity probe document (read-only non-sensitive check)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitives & Identity Helpers
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'pradiipujer27@gmail.com'
+      );
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'Roads & Potholes',
+        'Streetlights & Power',
+        'Sanitation & Waste',
+        'Water & Drainage',
+        'Parks & Trees',
+        'Traffic & Signage',
+        'Other'
+      ];
+    }
+
+    function isValidSeverity(sev) {
+      return sev in ['Low', 'Medium', 'High', 'Critical'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['Reported', 'Triaged', 'In Progress', 'Resolved', 'Closed'];
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+    function isValidUserPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'createdAt']) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role in ['citizen', 'staff'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidIssue(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'category', 'severity', 'status',
+          'department', 'latitude', 'longitude', 'address',
+          'reporterId', 'reporterName', 'upvoteCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'description', 'category', 'severity', 'status',
+          'department', 'aiSummary', 'latitude', 'longitude', 'address',
+          'photoUrl', 'reporterId', 'reporterName', 'upvoteCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 5 && data.title.size() <= 140 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 2000 &&
+        isValidCategory(data.category) &&
+        isValidSeverity(data.severity) &&
+        isValidStatus(data.status) &&
+        data.department is string && data.department.size() >= 2 && data.department.size() <= 80 &&
+        (!('aiSummary' in data) || (data.aiSummary is string && data.aiSummary.size() <= 400)) &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        data.address is string && data.address.size() >= 3 && data.address.size() <= 240 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        isValidId(data.reporterId) &&
+        data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 100 &&
+        data.upvoteCount is int && data.upvoteCount >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIssueUpvote(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'createdAt']) &&
+        data.userId == userId &&
+        isValidId(data.userId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTimelineEvent(data) {
+      return data.keys().hasAll(['status', 'note', 'actorId', 'actorName', 'actorRole', 'createdAt']) &&
+        data.keys().hasOnly(['status', 'note', 'actorId', 'actorName', 'actorRole', 'createdAt']) &&
+        isValidStatus(data.status) &&
+        data.note is string && data.note.size() >= 2 && data.note.size() <= 600 &&
+        isValidId(data.actorId) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.actorRole in ['citizen', 'staff'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSeedMeta(data) {
+      return data.keys().hasAll(['seededBy', 'seededAt']) &&
+        data.keys().hasOnly(['seededBy', 'seededAt']) &&
+        isValidId(data.seededBy) &&
+        data.seededBy == request.auth.uid &&
+        data.seededAt is timestamp &&
+        data.seededAt == request.time;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Public user display profiles
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        isValidUserPublicProfile(incoming(), userId) &&
+        incoming().createdAt == request.time;
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserPublicProfile(incoming(), userId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl']);
+      allow delete: if false;
+
+      // Isolated private PII subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId) &&
+          docId == 'info' &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().createdAt == request.time &&
+          (incoming().role == 'citizen' || isAdmin());
+        allow update: if isAdmin() && isValidId(userId) && isValidId(docId) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role']);
+        allow delete: if false;
+      }
+    }
+
+    // Municipal Staff Allowlist
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Civic Grievances (Public Feed & Map)
+    match /issues/{issueId} {
+      allow get: if isValidId(issueId) && isValidStatus(existing().status);
+      allow list: if existing().status in ['Reported', 'Triaged', 'In Progress', 'Resolved', 'Closed'];
+
+      allow create: if isVerifiedUser() && isValidId(issueId) &&
+        isValidIssue(incoming()) &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().status == 'Reported' && incoming().upvoteCount == 0) ||
+          isAdmin()
+        );
+
+      allow update: if isVerifiedUser() && isValidId(issueId) &&
+        isValidIssue(incoming()) &&
+        incoming().reporterId == existing().reporterId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Municipal staff triage & status management
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'severity', 'department', 'aiSummary', 'updatedAt'])) ||
+          // Action 2: Original citizen edits details before staff triage (terminal/active lock)
+          (existing().reporterId == request.auth.uid &&
+            existing().status == 'Reported' &&
+            incoming().status == 'Reported' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'photoUrl', 'updatedAt'])) ||
+          // Action 3: Atomic citizen upvote add
+          (incoming().diff(existing()).affectedKeys().hasOnly(['upvoteCount', 'updatedAt']) &&
+            incoming().upvoteCount == existing().upvoteCount + 1 &&
+            !exists(/databases/$(database)/documents/issues/$(issueId)/upvotes/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/issues/$(issueId)/upvotes/$(request.auth.uid))) ||
+          // Action 4: Atomic citizen upvote remove
+          (incoming().diff(existing()).affectedKeys().hasOnly(['upvoteCount', 'updatedAt']) &&
+            incoming().upvoteCount == existing().upvoteCount - 1 &&
+            exists(/databases/$(database)/documents/issues/$(issueId)/upvotes/$(request.auth.uid)) &&
+            !existsAfter(/databases/$(database)/documents/issues/$(issueId)/upvotes/$(request.auth.uid)))
+        );
+
+      allow delete: if isAdmin() && isValidId(issueId);
+
+      // Deduplicated Upvotes Subcollection
+      match /upvotes/{userId} {
+        allow get: if isSignedIn() && isValidId(issueId) && isValidId(userId) &&
+          (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser() && isValidId(issueId) && isValidId(userId) &&
+          request.auth.uid == userId &&
+          isValidIssueUpvote(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/issues/$(issueId)) &&
+          getAfter(/databases/$(database)/documents/issues/$(issueId)).data.upvoteCount ==
+            get(/databases/$(database)/documents/issues/$(issueId)).data.upvoteCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() && isValidId(issueId) && isValidId(userId) &&
+          request.auth.uid == userId &&
+          exists(/databases/$(database)/documents/issues/$(issueId)) &&
+          getAfter(/databases/$(database)/documents/issues/$(issueId)).data.upvoteCount ==
+            get(/databases/$(database)/documents/issues/$(issueId)).data.upvoteCount - 1;
+      }
+
+      // Live Status Timeline Subcollection
+      match /timeline/{eventId} {
+        allow get: if isValidId(issueId) && isValidId(eventId) && isValidStatus(existing().status);
+        allow list: if existing().status in ['Reported', 'Triaged', 'In Progress', 'Resolved', 'Closed'];
+
+        allow create: if isVerifiedUser() && isValidId(issueId) && isValidId(eventId) &&
+          isValidTimelineEvent(incoming()) &&
+          incoming().actorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/issues/$(issueId)) &&
+          (
+            (isAdmin() && incoming().actorRole == 'staff') ||
+            (incoming().actorRole == 'citizen' &&
+              incoming().status == 'Reported' &&
+              getAfter(/databases/$(database)/documents/issues/$(issueId)).data.reporterId == request.auth.uid)
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Demo Seed Sentinel
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && docId == 'seedStatus';
+      allow create: if isVerifiedUser() && isValidId(docId) && docId == 'seedStatus' &&
+        isValidSeedMeta(incoming());
+      allow list, update, delete: if false;
+    }
+
+    // Scoped collectionGroup query for signed-in user's own upvotes
+    match /{path=**}/upvotes/{userId} {
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+  }
+}
